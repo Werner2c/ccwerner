@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main CCWerner window: only the bundled sidecar may be spawned and receive stdin.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "shell:allow-open",
+    "shell:allow-kill",
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "args": true,
+          "name": "binaries/ccwerner-sidecar",
+          "sidecar": true
+        }
+      ]
+    },
+    "shell:allow-stdin-write"
+  ]
+}

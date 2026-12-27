@@ -1,0 +1,61 @@
+{
+  "name": "generate reads a workspace workflow and queues every job in one native batch call",
+  "tool": "generate",
+  "arguments": {
+    "workflow": "comfyui-workflows/tiny.api.json",
+    "jobs": [
+      {
+        "prompt": "A quiet test scene in natural daylight.",
+        "seed": 123,
+        "aspect_ratio": "16:9",
+        "megapixels": 1.0
+      },
+      {
+        "prompt": "A second test scene in warm evening light.",
+        "seed": 456,
+        "aspect_ratio": "9:16",
+        "megapixels": 1.0
+      }
+    ]
+  },
+  "mocks": {
+    "read_text": {
+      "content": "{\"1\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"text\":\"__PROMPT__\"}},\"2\":{\"class_type\":\"KSampler\",\"inputs\":{\"positive\":[\"1\",0],\"negative\":[\"1\",0],\"seed\":0}},\"3\":{\"class_type\":\"EmptyLatentImage\",\"inputs\":{\"width\":512,\"height\":512}},\"4\":{\"class_type\":\"SaveImage\",\"inputs\":{\"filename_prefix\":\"orig\"}}}"
+    },
+    "comfyui_generate_jobs": {
+      "config_id": "tiny",
+      "requested_count": 2,
+      "completed_count": 2,
+      "jobs": [
+        {
+          "index": 0,
+          "prompt_id": "test-prompt-0",
+          "images": [
+            {
+              "path": "outputs/comfyui/test-0.png",
+              "width": 1024,
+              "height": 1024
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "prompt_id": "test-prompt-1",
+          "images": [
+            {
+              "path": "outputs/comfyui/test-1.png",
+              "width": 864,
+              "height": 1536
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "cancelled_indices": [],
+      "elapsed_s": 2.0
+    }
+  },
+  "expect": {
+    "contains": "outputs/comfyui/test-1.png"
+  }
+}

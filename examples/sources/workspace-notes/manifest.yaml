@@ -1,0 +1,46 @@
+schema_version: 1
+id: workspace-notes
+name: Workspace Notes
+version: 1.0.0
+description: Create simple Markdown notes and outline their headings.
+type: plugin
+compat:
+  ccwerner: ">=0.1.0"
+permissions:
+  - id: fs.read
+    scope: workspace
+    reason: Read the note you ask to outline.
+  - id: fs.write
+    scope: workspace
+    reason: Save a new Markdown note in your workspace.
+tools:
+  - name: outline_note
+    description: Read a Markdown note and return its heading outline.
+    entrypoint: tools/notes.py:outline_note
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Workspace-relative path to the note.
+      required: [path]
+      additionalProperties: false
+  - name: create_note
+    description: Create or overwrite a Markdown note in the workspace.
+    entrypoint: tools/notes.py:create_note
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Workspace-relative path to the note.
+        content:
+          type: string
+          description: Markdown content to write.
+      required: [path, content]
+      additionalProperties: false
+skill: SKILL.md
+tests:
+  - tests/outline.json
+  - tests/create.json
+  - tests/skill.json

@@ -1,0 +1,12 @@
+CCWerner
+Copyright 2026 Werner2c
+
+This product is licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+CCWerner interoperates with external open-source projects and depends on
+third-party packages (including LangChain, LangGraph, Tauri, React and their
+transitive dependencies). Those projects remain under their own licenses;
+their inclusion or interoperability is not a claim of endorsement.

@@ -1,0 +1,6 @@
+{
+  "name": "skill and resources are present",
+  "kind": "skill",
+  "expect_files": ["SKILL.md", "resources/checklist.md"],
+  "expect_skill_contains": "When to use"
+}

@@ -1,0 +1,28 @@
+* text=auto
+
+# Source and documentation are kept as LF so the repository is portable across platforms.
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+# Windows scripts keep their native line endings.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# Binary fixtures and distributable example packages.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.ico binary
+*.icns binary

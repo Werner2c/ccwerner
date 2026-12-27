@@ -1,0 +1,8 @@
+{
+  "name": "ComfyUI bridge generic workflow skill is present",
+  "kind": "skill",
+  "expect_files": [
+    "SKILL.md"
+  ],
+  "expect_skill_contains": "comfyui-bridge__generate"
+}

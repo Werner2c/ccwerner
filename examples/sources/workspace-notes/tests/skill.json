@@ -1,0 +1,6 @@
+{
+  "name": "skill and tools are present",
+  "kind": "skill",
+  "expect_files": ["SKILL.md", "tools/notes.py"],
+  "expect_skill_contains": "When to use"
+}

@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ccwerner"
+version = "0.1.0"
+description = "CCWerner - a lightweight LangChain desktop agent with verified skills and plugins"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "langchain>=1.0",
+  "langgraph>=1.0",
+  "langchain-openai>=1.0",
+  "langgraph-checkpoint-sqlite>=3.0",
+  "pydantic>=2.8",
+  "PyYAML>=6.0",
+  "httpx>=0.27",
+  "beautifulsoup4>=4.12",
+  "typer>=0.12",
+  "rich>=13.0",
+  "platformdirs>=4.0",
+  "keyring>=25.0",
+  "packaging>=24.0",
+  "jsonschema>=4.22",
+  "pypdf>=5.0",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "python-pptx>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.6",
+  "pyinstaller>=6.0",
+  "pillow>=10.0",
+]
+
+[project.scripts]
+ccwerner = "ccwerner.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ccwerner"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501", "B008"]

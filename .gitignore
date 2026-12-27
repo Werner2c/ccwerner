@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/.sidecar-build/
+apps/desktop/src-tauri/binaries/
+.DS_Store
+Thumbs.db
+*.db
+*.sqlite
+*.sqlite3
+.ccwerner/
+.tmp-*/
+.toolchain/
+dist/
+
+# Local verification logs, screenshots and test outputs
+/artifacts/
+/apps/desktop/artifacts/
+
+# Keep the small curated example skill/plugin bundles in the repository
+!examples/dist/
+!examples/dist/*.zip

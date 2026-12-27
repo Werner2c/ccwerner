@@ -1,0 +1,9 @@
+{
+  "name": "create_note writes through the mock broker",
+  "tool": "create_note",
+  "arguments": {"path": "notes/new.md", "content": "# New\n"},
+  "mocks": {
+    "write_text": {"ok": true, "path": "notes/new.md", "bytes": 6}
+  },
+  "expect": {"contains": "notes/new.md"}
+}

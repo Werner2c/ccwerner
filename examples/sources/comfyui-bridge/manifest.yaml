@@ -1,0 +1,67 @@
+schema_version: 1
+id: comfyui-bridge
+name: ComfyUI Bridge
+version: 3.0.2
+description: Run any API-format ComfyUI workflow from the workspace. It injects prompts, aspect ratio, megapixels, seed and filename prefix (normalizing aspect ratio to the node's exact ComfyUI option), queues the whole batch in ComfyUI's native FIFO queue, and leaves validation to ComfyUI.
+type: plugin
+
+compat:
+  ccwerner: ">=0.1.0"
+
+permissions:
+  - id: fs.read
+    scope: workspace
+    reason: Read the API-format workflow JSON file the user placed in the workspace.
+  - id: gpu.comfyui
+    scope: workspace
+    reason: Queue the patched workflows on the local GPU while switching the local LLM only once per batch.
+  - id: net.http
+    scope: http://127.0.0.1:8188
+    reason: Read ComfyUI node metadata for the exact allowed aspect-ratio labels before queueing the workflow.
+
+tools:
+  - name: generate
+    description: Load an API-format workflow JSON from the workspace and generate one or more images. One call submits the whole jobs batch through ComfyUI's native FIFO queue; the local LLM stops once and returns after the whole batch finishes. The plugin only injects prompt, negative prompt, seed, aspect ratio, megapixels and filename prefix before submitting; it does not pre-validate node types, ranges, model files or parameter support.
+    entrypoint: tools/comfyui_bridge.py:generate
+    parameters:
+      type: object
+      properties:
+        workflow:
+          type: string
+          description: Workspace-relative API-format workflow JSON path, or a file name resolved from comfyui-workflows/ first, then the workspace root. A missing .json extension is tried as .json and .api.json too. Example "krea2-turbo-fast.api.json" or "comfyui-workflows/my-workflow.api.json".
+        jobs:
+          type: array
+          minItems: 1
+          description: Complete ordered image queue for this request. Put every requested image in this one call; same workflow is used for all jobs. There is no hard upper limit.
+          items:
+            type: object
+            properties:
+              prompt:
+                type: string
+                description: Positive prompt for this job; replaces __PROMPT__ or auto-detected positive text nodes.
+              negative_prompt:
+                type: string
+                description: Optional negative prompt for a distinct negative text node, or __NEGATIVE_PROMPT__ placeholders.
+              seed:
+                type: integer
+                description: Optional seed. Omitted or negative means a random seed. Replaces __SEED__ or numeric sampler seed fields.
+              aspect_ratio:
+                type: string
+                description: Optional aspect ratio such as "9:16" (preferred) or the exact node label "9:16 (Portrait Widescreen)". For combo aspect_ratio inputs the plugin asks ComfyUI object_info and maps the numeric ratio to that node's exact allowed label (for example 9:16 → "9:16 (Portrait Widescreen)"), so the first request succeeds without the model guessing labels. Used for width/height calculation of numeric latent controls. Unrecognised values are passed through without validation.
+              megapixels:
+                type: number
+                description: Optional total megapixels. Written to every megapixels input and used to compute width/height for numeric latent controls. No range validation; omitted keeps the workflow's existing value.
+              prefix:
+                type: string
+                description: Optional output filename prefix. Omitted uses a generated ccwerner-<workflow>-<timestamp>-<index> prefix. Replaces __PREFIX__ or filename_prefix fields.
+            required: [prompt]
+        timeout_s:
+          type: integer
+          description: Per-image execution timeout in seconds after that image starts running; queue waiting is not counted. Defaults to 600.
+      required: [workflow, jobs]
+
+skill: SKILL.md
+
+tests:
+  - tests/skill.json
+  - tests/generate.json

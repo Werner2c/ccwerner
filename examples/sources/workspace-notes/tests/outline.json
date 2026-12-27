@@ -1,0 +1,9 @@
+{
+  "name": "outline_note returns headings",
+  "tool": "outline_note",
+  "arguments": {"path": "notes/demo.md"},
+  "mocks": {
+    "read_text": {"content": "# Title\n\nBody\n\n## Plan\n- one\n"}
+  },
+  "expect": {"contains": "## Plan"}
+}

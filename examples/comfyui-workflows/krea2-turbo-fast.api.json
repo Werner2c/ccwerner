@@ -1,0 +1,143 @@
+{
+  "346": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "krea2_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "347": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3-vl-4b-heretic_int8.safetensors",
+      "type": "krea2",
+      "device": "default"
+    }
+  },
+  "348": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "349": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "krea2-Cc-MJ-影视柔光.safetensors",
+      "strength_model": 0.7999999999999998,
+      "model": [
+        "346",
+        0
+      ]
+    }
+  },
+  "350": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "Krea-2-Turbo_Style_midjourney_GildedLuminous_Mugi_v1.0_c1-st10000.safetensors",
+      "strength_model": 0.7999999999999998,
+      "model": [
+        "349",
+        0
+      ]
+    }
+  },
+  "353": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "__PROMPT__",
+      "clip": [
+        "347",
+        0
+      ]
+    }
+  },
+  "354": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "353",
+        0
+      ]
+    }
+  },
+  "355": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": [
+        "357",
+        0
+      ],
+      "height": [
+        "357",
+        1
+      ],
+      "batch_size": 1
+    }
+  },
+  "356": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "362",
+        0
+      ],
+      "vae": [
+        "348",
+        0
+      ]
+    }
+  },
+  "357": {
+    "class_type": "ResolutionSelector",
+    "inputs": {
+      "aspect_ratio": "16:9 (Widescreen)",
+      "megapixels": 1.2,
+      "multiple": 8
+    }
+  },
+  "362": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 0,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": 8,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "350",
+        0
+      ],
+      "positive": [
+        "353",
+        0
+      ],
+      "negative": [
+        "354",
+        0
+      ],
+      "latent_image": [
+        "355",
+        0
+      ]
+    }
+  },
+  "365": {
+    "class_type": "SaveImageAdvanced",
+    "inputs": {
+      "filename_prefix": "ccwerner-krea2",
+      "format": "png",
+      "format.bit_depth": "16-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "auto",
+      "images": [
+        "356",
+        0
+      ]
+    }
+  }
+}

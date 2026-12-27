@@ -1,0 +1,13 @@
+schema_version: 1
+id: repo-conventions
+name: Repo Conventions
+version: 1.0.0
+description: A lightweight pre-flight checklist for repository changes.
+type: skill
+compat:
+  ccwerner: ">=0.1.0"
+permissions: []
+tools: []
+skill: SKILL.md
+tests:
+  - tests/skill.json
