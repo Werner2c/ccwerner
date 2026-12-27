@@ -18,6 +18,28 @@ CCWerner 是一个以 ComfyUI 本地生图与图像编辑为垂直特化场景�
 技能/插件改版：AstrBot 风格技能批量上传、可编辑技能文件树、插件提供技能只读展示，
 以及内部协议和存储的 `extensions` 命名迁移。视觉与交互规范见 [DESIGN.md](DESIGN.md)（设计系统 1.4）。
 
+## 界面与效果示例
+
+以下图片来自实际运行的 Windows 桌面端与本地 ComfyUI 生成结果。
+
+### 桌面端界面
+
+| 设置：LangChain 全局请求参数 | 技能：本地技能与插件提供的技能 |
+| :---: | :---: |
+| ![设置页](docs/assets/showcase/app-settings.png) | ![技能页](docs/assets/showcase/app-skills.png) |
+
+![对话示例：让 Agent 为面试准备规划生图作品方案](docs/assets/showcase/app-chat.png)
+
+*对话示例：使用本地 qwen4 规划生图作品展示方案。*
+
+### ComfyUI 生成效果
+
+| 节日礼盒海报 | 香水产品海报 |
+| :---: | :---: |
+| <img src="docs/assets/showcase/poster-gift.jpg" width="340" alt="节日礼盒海报：红色礼盒与金色雪花装饰" /> | <img src="docs/assets/showcase/poster-perfume.jpg" width="340" alt="香水产品海报：暖色背景中的粉色香水瓶" /> |
+
+*两张效果图均由 CCWerner 通过本地 ComfyUI 工作流生成。*
+
 ## 核心优势
 
 1. **装前验包（插件）**：manifest schema、语义版本、兼容范围、归档路径安全、大小限制、
