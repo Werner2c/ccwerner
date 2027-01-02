@@ -147,9 +147,9 @@ system fonts, and Lucide icons remain unchanged.
 ### Chat
 
 Streaming tokens do not animate individually. New messages may use a 200ms
-fade/translate of 8px. Tool calls appear as rows with icon, name, status and
-output details that expand in place. Durations are not recorded in the current
-tool-call event model. Do not stagger every streamed list.
+fade/translate of 8px. Tool calls appear as rows with icon, name, status,
+duration, structured error code when present, and output details that expand
+in place. Do not stagger every streamed list.
 
 v1.3 chat controls keep the same material and spacing rules: the model and
 permission selectors are compact secondary-fill pills in the composer bar;
@@ -180,9 +180,11 @@ filesystem watcher).
 
 ### Runs
 
-Grouped by date. The detail sheet currently shows the run status, tool-call count
-and permission decisions. Per-tool names, outputs and durations are not persisted
-in the run record yet; live tool details are available only during the turn.
+Grouped by date. The detail sheet shows the run status, tool-call count,
+persisted tool summaries (name, stable model tool-call id, duration, status,
+exit/error code, raw output bytes and spill flag) and permission decisions.
+Full raw spilled output stays in its local file and is not embedded in the
+sheet or diagnostics export.
 
 ## Motion
 

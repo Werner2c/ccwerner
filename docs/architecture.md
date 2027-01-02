@@ -69,23 +69,75 @@ docs/                    architecture, skills/plugins spec, security model
   write or full access. The mode is a ceiling over built-in tools and plugin
   capability approvals; it never expands a plugin's manifest declarations or
   declared scopes.
-- Attachments are stored under the app data directory by session. Images are
-  sent as multimodal content; text/code/PDF/DOCX/XLSX/PPTX are extracted and
-  injected as labelled content. Legacy binary formats and OCR are out of scope.
+- Attachments are immutable, content-addressed objects under
+  `data/attachments/v1/objects/<sha-prefix>/<sha256><ext>`. Images are decoded
+  with Pillow to verify their real format, normalized to bounded 8-bit
+  sRGB/sRGBA (long edge 2048, 4,000,000 pixels, 4 MiB encoded target), then
+  deduplicated by SHA-256. Text/code/PDF/DOCX/XLSX/PPTX remain on disk; a
+  bounded extracted-text sidecar is materialized for document kinds. Legacy
+  binary formats and OCR are out of scope.
+- Before a run the runtime materializes a workspace mirror at
+  `.ccwerner/attachments/<attachment_id>/<safe-name>` (hard link when possible,
+  otherwise copy). This reserved tree is excluded from workspace snapshots and
+  deliverables, and built-in `write_file`/`edit_file` refuse it. The durable
+  user message contains only attachment metadata, SHA-256, dimensions and the
+  mirror path. It never contains base64. A model-request middleware replaces
+  `[[ccwerner-image-ref:<id>]]` markers with `data:` image blocks only on the
+  outgoing provider request, so the LangGraph checkpoint stores references,
+  not image bytes. `get_attachment_info`/`read_image` retrieve current-session
+  attachments by id; non-vision providers receive a text notice and metadata.
 - The LangGraph checkpointer persists threads in SQLite keyed by session id.
   CCWerner also stores UI-facing messages, run summaries and approval decisions.
-- Tool calls stream as run events (`tool.started`, `tool.finished`). Assistant
+- Tool calls stream as run events (`tool.started`, `tool.finished`) using the
+  model-emitted `tool_calls[].id` as `tool_call_id`, plus measured
+  `duration_ms`, structured `error_code`, `job_id` and final status. Assistant
   text streams as `message.delta`.
+- Filename discovery has a dedicated bounded `glob_files` (newest mtime first,
+  default 100, `offset`/`next_offset`). `grep_files` searches UTF-8 content and
+  is no longer named `search_files`. `list_directory` returns 100 entries by
+  default; `read_file` returns about 3500-char pages and exposes either
+  `next_start_line` or `next_char_offset` for single long lines.
+- Core command tools return a structured envelope: `ok`, `exit_code`,
+  `timed_out`, `error_code`, `message`, `hint`, `retryable`, `status`, duration
+  and bounded output. Codes include `TIMEOUT`, `COMMAND_NOT_FOUND`,
+  `ACCESS_DENIED`, `FILE_NOT_FOUND`, `NONZERO_EXIT`, `CANCELLED` and
+  `JOB_NOT_FOUND`. The runtime marks `ok=false`, nonzero exits and timeouts as
+  errors both in `tool.finished` and in the UI.
+- `run_shell` uses PowerShell on Windows (`pwsh`/`powershell`, cmd fallback)
+  and `/bin/sh -lc` on POSIX; `python_execute` always uses `sys.executable` or
+  the frozen `--python-exec` entry, never a Store `python`/`py` alias. Both
+  accept `workdir`, `timeout_ms`, `run_in_background` and per-call approval.
+  A foreground timeout is promoted to a sidecar-lifetime background job and
+  returns `TIMEOUT` with `job_id`; `job_output` supports paginated incremental
+  output and `job_kill` terminates the full process tree. Only caller
+  cancellation of a still-foreground call or explicit `job_kill` terminates it.
+- A tool middleware measures every tool call and keeps responses within an
+  8192-character budget. Larger raw JSON is written intact to
+  `data/tool-results/<run>/<call>.txt`; the model receives a deterministic
+  preview (`head` 4096, `tail` 1024, `spill_path`, original sizes and error
+  fields). The active checkpoint stores the preview, not the unbounded middle.
+  `read_file(..., char_offset=..., max_chars=...)` recovers one-line spill
+  files exactly in bounded pages. Summarization remains LangChain's
+  `SummarizationMiddleware` and operates on the compact durable references.
+- Diagnostics are append-only and readable without decoding msgpack:
+  `data/logs/sidecar.log` rotates at 2 MB (5 backups); each run writes
+  `data/runs/<run_id>.jsonl` with tool call id, redacted args summary, start/finish
+  times, duration, exit/error code, output byte count and spill path. The
+  `diagnostics.export` RPC creates a zip containing only these logs and a
+  manifest; it excludes SQLite, attachments, raw spills and credentials.
 - The LangGraph run uses `recursion_limit=100` instead of the default 25 so a
   normal multi-step tool task has room to finish. If a run still hits the graph
   step limit, the runtime stores and emits a clear Chinese step-limit error
   instead of the raw LangGraph traceback.
 - Core tools that can execute arbitrary code (`run_shell`, `python_execute`) use
-  the same approval channel as capability calls.
+  the same approval channel as capability calls. High-risk shell/Python asks
+  once per call even in `full_access`; no session/workspace grant is cached.
 - Shell and Python execution attach each command to a per-command Windows Job
   Object (`KILL_ON_JOB_CLOSE`), with a `taskkill /T` fallback. POSIX commands
-  use a new process group. Timeout and cancellation terminate the whole process
-  tree, drain the pipes with a bounded wait, and always finish the tool call.
+  use a new process group. Cancellation, explicit `job_kill`, and the low-level
+  bounded-command kill path terminate the whole process tree; normal tool
+  timeouts promote instead and leave the job observable. Sidecar shutdown
+  terminates every running job.
   Sidecar startup marks runs left `running` by a previous process as failed
   with an interrupted-run error.
 - Skill loading returns the installed package directory alongside the SKILL.md
@@ -237,6 +289,7 @@ Client requests:
 | `extensions.inspect_skill` / `extensions.install_skill` | validate and install AstrBot-style raw skill zips |
 | `extensions.skill_files` / `extensions.read_skill_file` / `extensions.write_skill_file` | skill file tree and editor |
 | `tools.list` | available tools |
+| `diagnostics.export` | write a redacted diagnostics zip and return its path/size/count |
 
 Notifications (`method: "event"`): `run.started`, `message.delta`,
 `reasoning.delta`,
@@ -303,9 +356,12 @@ Session permission modes wrap this flow rather than replacing it:
 - `workspace_write`: built-in file writes are allowed inside the session
   workspace; shell/Python still ask per call; plugin policy is the normal
   install/session/workspace approval policy.
-- `full_access`: normal approvals are skipped and built-in file tools may leave
-  the workspace, but every plugin call is still checked against the manifest
-  declaration and declared scope. This is not an OS sandbox.
+- `full_access`: explicitly selected per session; built-in file tools may leave
+  the workspace and plugin calls are auto-approved only within manifest
+  declarations/scopes. It is not an OS sandbox. `run_shell`/`python_execute`
+  still require a fresh one-time human approval; recursive root/cross-drive
+  search is labelled `cross_drive_search` in the request/audit. Most sessions
+  and all new sessions default to `workspace_write`.
 
 ## Tamper detection
 

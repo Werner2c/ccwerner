@@ -15,6 +15,13 @@ from ccwerner.core.attachments import (
     add_attachment,
     remove_attachment,
 )
+from ccwerner.core.diagnostics import (
+    clear_run_artifacts,
+    configure_file_logging,
+    delete_run_artifacts,
+    export_diagnostics,
+    read_run_tools,
+)
 from ccwerner.core.gpu_coordinator import LocalGPUCoordinator
 from ccwerner.core.questions import QuestionRequest
 from ccwerner.core.runtime import AgentRuntime
@@ -31,9 +38,14 @@ CORE_TOOL_NAMES = [
     "edit_file",
     "deliver_files",
     "list_directory",
-    "search_files",
+    "glob_files",
+    "grep_files",
     "run_shell",
     "python_execute",
+    "job_output",
+    "job_kill",
+    "get_attachment_info",
+    "read_image",
     "http_request",
     "web_fetch",
     "web_search",
@@ -67,6 +79,7 @@ class SidecarServer:
         self.data_dir = Path(data_dir).resolve()
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
+        configure_file_logging(self.data_dir)
         self.store = Store(self.data_dir)
         recovered = self.store.recover_interrupted_runs()
         if recovered:
@@ -525,6 +538,7 @@ class SidecarServer:
         run = self.store.get_run(str(params.get("run_id") or ""))
         if run is None:
             raise RPCError("Run not found", error_type="NotFound")
+        run["tools"] = read_run_tools(self.data_dir, run["id"])
         return run
 
     def _rpc_runs_delete(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -533,12 +547,20 @@ class SidecarServer:
             raise RPCError("run_id is required", code=-32602)
         if run_id in self._run_tasks:
             raise RPCError("Cannot delete a run while it is active", error_type="Busy")
-        return {"deleted": self.store.delete_run(run_id)}
+        deleted = self.store.delete_run(run_id)
+        if deleted:
+            delete_run_artifacts(self.data_dir, run_id)
+        return {"deleted": deleted}
 
     def _rpc_runs_clear(self, params: dict[str, Any]) -> dict[str, Any]:
         if self._run_tasks:
             raise RPCError("Cannot clear logs while a run is active", error_type="Busy")
-        return self.store.clear_logs()
+        result = self.store.clear_logs()
+        clear_run_artifacts(self.data_dir)
+        return result
+
+    def _rpc_diagnostics_export(self, params: dict[str, Any]) -> dict[str, Any]:
+        return export_diagnostics(self.data_dir)
 
     # ---- attachments ------------------------------------------------------
 
@@ -751,3 +773,4 @@ class SidecarServer:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        await self.runtime.shutdown()

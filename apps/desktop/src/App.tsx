@@ -308,9 +308,14 @@ export default function App() {
             toolCalls: turn.toolCalls.map((item) =>
               item.id === id
                 ? {
-                    ...item,
-                    status: event.is_error ? "error" : "done",
-                    output:
+                  ...item,
+                  status: event.is_error ? "error" : "done",
+                  duration_ms:
+                    typeof event.duration_ms === "number" ? event.duration_ms : item.duration_ms,
+                  error_code:
+                    typeof event.error_code === "string" ? event.error_code : null,
+                  job_id: typeof event.job_id === "string" ? event.job_id : null,
+                  output:
                       typeof event.output === "string"
                         ? event.output
                         : JSON.stringify(event.output ?? ""),
@@ -614,7 +619,7 @@ export default function App() {
       if (nextMode === "full_access") {
         toast.warning("已启用完全权限", {
           description:
-            "内置工具不再逐次确认，Shell/Python 可访问工作区外；插件声明范围不会被扩大。",
+            "内置文件工具可访问工作区外，但这不是系统沙箱；Shell/Python 仍逐次确认，插件声明范围不会扩大。",
         });
       }
       await updateSessionControls({ permission_mode: nextMode });

@@ -89,11 +89,37 @@ CCWerner 是一个以 ComfyUI 本地生图与图像编辑为垂直特化场景�
 - 生成中可继续输入并插入消息（当前回复结束后自动发送）；可终止当前运行，保留已生成内容，
   并修复被中断工具调用的图状态
 - SQLite 会话/消息/运行记录 + LangGraph SQLite checkpointer
-- 核心工具：`read_file`、`write_file`、`edit_file`、`list_directory`、`search_files`、
-  `run_shell`、`python_execute`、`http_request`、`web_fetch`、`web_search`、
+- 核心工具：`read_file`、`write_file`、`edit_file`、`list_directory`、`glob_files`、
+  `grep_files`、`run_shell`、`python_execute`、`job_output`、`job_kill`、
+  `get_attachment_info`、`read_image`、`http_request`、`web_fetch`、`web_search`、
   `update_todos`、`ask_user`、`load_skill`、`read_skill_resource`、`deliver_files`
 - `run_shell` / `python_execute` 与插件能力共用审批通道；`ask_user` 通过 `user.question`
   服务端请求暂停在 UI 的提问 sheet
+- **附件契约（0.2.0）**：图片校验真实格式并规范化为 8-bit sRGB/sRGBA（长边 2048、像素 4,000,000、
+  编码目标 4 MiB），以 SHA-256 内容寻址去重；文本/文档正文不再整段内联。每次运行在
+  `.ccwerner/attachments/<attachment_id>/<safe-name>` 建立可读镜像（同卷硬链接、跨卷复制），
+  该目录排除交付物并禁止内置写工具修改。模型看到 id、原名、MIME、大小、尺寸、摘要和真实路径，
+  可调用 `get_attachment_info` / `read_image`。图片仅在发给提供商的当次请求中转为 vision block，
+  持久消息、checkpoint 与日志不写 base64；不支持图片的模型只收到元数据和说明。
+- **文件发现与分页**：`glob_files` 按文件名查找，按 mtime 倒序、默认 100 条并支持 offset；
+  `grep_files` 只搜文本内容。`list_directory` 默认 100 条；`read_file` 约 3500 字符一页，
+  返回 `next_start_line` 或单长行所需的 `next_char_offset`。
+- **执行契约**：`run_shell` 在 Windows 明确使用 PowerShell、POSIX 使用 `/bin/sh`；所有 Python
+  代码走 `python_execute` 的内置解释器，不调用 Windows Store 的 `python`/`py` 别名。命令返回
+  `ok/exit_code/timed_out/error_code/message/hint/retryable/status/duration_ms`；超时、
+  非零退出、命令不存在、拒绝访问、文件不存在均有稳定错误码并标为工具失败。支持 `workdir`、
+  `timeout_ms`、`run_in_background`；前台超时晋升为后台 job 而不是杀死，用 `job_output`
+  增量分页读取，用 `job_kill` 结束整棵进程树。用户取消前台调用或关闭 sidecar 仍会清理进程树。
+- **结果预算与恢复**：工具结果超过 8192 字符时完整原文写到
+  `data/tool-results/<run>/<call>.txt`，模型只收到 head/tail、溢出路径与状态字段；可通过
+  `read_file(path, char_offset=..., max_chars=3000)` 分页无损恢复。工具调用事件和持久记录
+  使用模型发出的 `tool_call_id`，并记录耗时、错误码、结果字节数、spill 路径。
+- **诊断与导出**：`data/logs/sidecar.log` 2 MB 轮转（5 个备份）；每次运行写
+  `data/runs/<run_id>.jsonl`。运行详情可查看工具耗时/状态，运行记录页可导出
+  `diagnostics.export` 压缩包，仅含脱敏日志和 JSONL 摘要，不含 SQLite、附件、原始 spill 或密钥。
+- **权限收紧**：新会话仍默认 `workspace_write`。`full_access` 仅扩大内置文件工具路径范围和已声明
+  插件能力；Shell/Python 高危调用在完全权限下也逐次单次确认，不再自动批准或缓存。递归根目录/
+  跨盘搜索在审批请求和审计中标记为 `cross_drive_search`。
 - 提供商可配置单次输出 token 上限和上下文窗口；系统提示会告诉模型这两个限制与当前输入预算
 - 设置页可调整全局 LangChain 请求参数：`stream_chunk_timeout`（默认 300 秒，0 关闭）、
   请求 `timeout`（默认 120 秒）、`max_retries`（默认 2）和 `stream_usage`（默认关闭）；
@@ -153,7 +179,7 @@ CCWerner 是一个以 ComfyUI 本地生图与图像编辑为垂直特化场景�
 - 聊天交付物卡片组：图片不内嵌，全部为可点击文件卡片，所有条目始终展开
 - 会话级模型/推理等级菜单、会话级权限模式（仅可查看 / 工作区内修改 / 完全权限）
 - 会话级工作区与全局默认工作区；会话重命名、级联删除
-- 附件上传（图片、文本/代码、PDF、DOCX、XLSX、PPTX）与移除；附件随会话清理
+- 附件上传（图片、文本/代码、PDF、DOCX、XLSX、PPTX）与移除；规范化、去重、工作区镜像及会话清理
 - 权限 sheet（按工具类型和风险显示允许一次 / 本会话 / 工作区 / 拒绝；高风险说明）与提问 sheet
 - 技能与插件分栏：卡片网格、搜索与启用状态筛选、技能来源筛选、卡片内启用开关、
   重新测试、详情 sheet
@@ -161,7 +187,7 @@ CCWerner 是一个以 ComfyUI 本地生图与图像编辑为垂直特化场景�
   本地技能文件树编辑器（未保存提示、重新加载、保存）；插件提供技能只读查看
 - 插件页：安装 sheet（校验 → 权限 → 测试 → 结果）、权限与测试结果、
   启用/禁用/测试/回滚/卸载
-- 运行记录与审计详情、单条删除与清空全部日志
+- 运行记录、工具耗时/错误码详情与诊断包导出；单条删除、清空日志和对应 spill/JSONL 清理
 - 多模型提供商管理（DeepSeek API、自定义 OpenAI 兼容提供商）、连接测试、模型发现、
   默认提供商、API Key 状态、外观（跟随系统/浅色/深色）、默认工作区与路径信息
 - 侧边栏折叠、空状态、最坏数据截断、减少动态效果/减少透明度/高对比度样式
@@ -337,6 +363,29 @@ npm run tauri build -- --bundles nsis
   `CCWerner_0.1.0_x64-setup.exe` 约 52.62 MiB，
   `CCWerner_0.1.0_x64-portable.zip` 约 54.23 MiB
 
+### 2027-01-02 工具调用与附件契约更新（0.2.0）
+
+- `pytest`：124 项中 122 通过、2 个符号链接用例因 Windows 权限跳过；新增覆盖图片真实格式校验/规范化/
+  去重与清理、附件镜像只读、工作区不收集 `.ccwerner`、模型请求才注入图像且 checkpoint 无 base64、
+  `glob_files` 对 10,000 个文件默认 ≤100 条并按 mtime 倒序、`read_file`/列目录分页、工具结果
+  spill 与字符分页无损恢复、后台 job 晋升/输出/终止/取消、结构化命令错误、完全权限下 Shell
+  仍逐次确认、运行日志稳定 `tool_call_id`、脱敏诊断导出。
+- `ruff check src tests scripts` 与 `npm run build` 通过。验证以本机 Python 3.13、Pillow 13、
+  PowerShell 和脚本化模型完成；未使用真实远程模型或 GPU，未重新生成安装包。
+- 0.1.0 的旧 checkpoint 不会被本次代码自动改写；新运行不再向 checkpoint 写入图片 base64。
+  已有庞大数据库的备份/瘦身应作为单独维护操作执行，不在升级时静默删除。
+
+旧数据库可按需维护（必须先关闭 CCWerner；默认只预览，不会修改）：
+
+```powershell
+python scripts/slim_checkpoints.py --data-dir "C:\Users\<你>\AppData\Roaming\com.ccwerner.app\data" --before 2027-01-02T20:34:00+08:00
+# 核对候选会话后，显式备份、删除这些已完成会话的 LangGraph checkpoint/writes 并 VACUUM：
+python scripts/slim_checkpoints.py --data-dir "C:\Users\<你>\AppData\Roaming\com.ccwerner.app\data" --before 2027-01-02T20:34:00+08:00 --apply
+```
+
+该维护只删选中的会话记忆状态，保留 UI 消息、交付物、附件与审计；备份位于
+`data/backups/checkpoints-before-slim-*.sqlite`。活跃/运行中的会话不会被选中。
+
 ## 已知边界
 
 - 技能上传只接受 AstrBot 风格原始 zip；旧 CCWerner skill manifest 包不作为技能新安装入口。
@@ -350,8 +399,12 @@ npm run tauri build -- --bundles nsis
 - 不包含 DeepSeek 账号登录/订阅登录，也不包含多智能体团队协作。
 - 附件首版通过文件选择器添加；扫描 PDF 的 OCR 与旧版 `.doc`/`.xls`/`.ppt` 不在首版范围。
 - 权限模式约束内置工具和经过能力代理的插件调用，不是操作系统沙箱；完全权限下
-  插件仍受 manifest 声明与作用域约束，但代码可直接访问操作系统。
-- 运行审计记录在 `sqlite` 中；UI 运行详情基于审计行，不保存模型完整输入输出。
+  插件仍受 manifest 声明与作用域约束，但代码可直接访问操作系统。Shell/Python 在完全权限下
+  仍需逐次确认；OS 级受限令牌/ACL 沙箱与逐次沙箱权限升级留作后续工作。
+- 权限审计记录在 `sqlite` 中；工具耗时、稳定调用 id 和错误码在 `data/runs/*.jsonl` 中。
+  UI 运行详情展示这些摘要，不保存模型完整输入输出；完整工具原文仅保存在本地 spill 文件。
+- 0.1.0 历史 checkpoint 仍可能含旧图片 base64 或旧工具原文。新版本不会读取它们来生成新
+  checkpoint，但也不会自动删改已有数据库；清理前需备份并按会话核实。
 - 交付物卡片的存在性在会话读取或交付物事件更新时检查；文件在卡片已渲染后被外部删除，
   需要重新打开该会话（或产生下一次交付物更新）才会切换为「文件已不存在」。
 - API Key 在桌面端写入 Windows 凭据管理器；CLI 与测试可使用环境变量。

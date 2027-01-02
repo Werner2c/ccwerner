@@ -151,6 +151,12 @@ export interface AttachmentMeta {
   text_chars?: number;
   session_id?: string;
   created_at?: string;
+  original_size?: number;
+  original_mime?: string;
+  sha256?: string;
+  width?: number | null;
+  height?: number | null;
+  mirror_path?: string;
 }
 
 export interface AttachmentInput {
@@ -199,6 +205,9 @@ export interface ToolCallView {
   input?: unknown;
   output?: string;
   status: "running" | "done" | "error";
+  duration_ms?: number | null;
+  error_code?: string | null;
+  job_id?: string | null;
 }
 
 export interface LiveTurn {
@@ -243,6 +252,22 @@ export interface RunRecord {
   error?: string | null;
   tool_calls: number;
   audit?: AuditRow[];
+  tools?: RunToolTrace[];
+}
+
+export interface RunToolTrace {
+  model_tool_call_id: string;
+  name: string;
+  args_summary?: string;
+  duration_ms?: number | null;
+  status: "ok" | "error";
+  error_code?: string | null;
+  exit_code?: number | null;
+  output_bytes?: number;
+  returned_chars?: number;
+  truncated?: boolean;
+  spill_path?: string | null;
+  is_error?: boolean;
 }
 
 export interface ModelSettings {

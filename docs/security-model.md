@@ -11,18 +11,22 @@
   environment for development) and are never sent to the model or written to
   logs.
 - Accidental destructive tool use: built-in shell and Python execution ask for
-  approval in workspace-write mode; high-risk plugin calls ask according to
-  policy. A session can opt into view-only or full-access mode; full access is
-  an explicit, persistently warned downgrade of approvals, not a sandbox.
+  one-time approval in every writable mode; high-risk plugin calls ask according
+  to policy. A session can opt into view-only or full-access mode; full access
+  is an explicit, persistently warned widening of built-in file-tool paths and
+  plugin auto-approval, not a sandbox.
 - Silent capability expansion under a permission mode: even in full-access mode
   a plugin call is first resolved against its manifest declarations and declared
   scope. A mode can restrict capabilities further (view-only) but never widen
   what the plugin declared.
-- Attachment disclosure: attachment bytes and extracted text are stored under
-  the app data directory per session and are deleted with that session. Images
-  are sent to the selected model provider as multimodal content, just like
-  prompts and tool output; users should not attach files they do not want that
-  provider to receive.
+- Attachment disclosure: original/normalized bytes and extracted text are stored
+  as content-addressed objects under the app data directory; deleting a session
+  removes its rows and unreferenced objects. A workspace mirror is managed
+  under `.ccwerner/attachments/`. Images are normalized before storage and sent
+  to the selected vision provider as request-only multimodal content; users
+  should not attach files they do not want that provider to receive. Durable
+  messages, tool arguments, diagnostics and checkpoints contain stable
+  attachment ids/metadata/paths, never image base64.
 - Tampering with installed files: digests are stored and rechecked before enable
   and worker start.
 - Unverified plugins being enabled silently: test failures and missing tests are
@@ -68,7 +72,7 @@ Therefore:
 
 | Layer | Trust |
 | --- | --- |
-| Built-in tools | Shipped with CCWerner; shell/Python asks approval in workspace-write mode, is blocked in view-only and auto-approved in full access |
+| Built-in tools | Shipped with CCWerner; shell/Python asks one-time approval in workspace-write and full-access modes, is blocked in view-only; file writes may leave the workspace only in explicit full access |
 | Local skills | Instructions and resources; no code executed by loading the skill; files editable through the validated editor |
 | Plugin-provided skills | Instructions and resources supplied by an enabled plugin; read-only on the Skills page |
 | Code plugin workers | Trusted local code; broker-checked when using `PluginContext` |
@@ -90,6 +94,25 @@ Therefore:
   Shell command summaries can include credential-like text that the caller put
   on the command line (truncated for display), so avoid passing secrets as shell
   arguments. Shell arguments are not automatically redacted.
+- `data/runs/*.jsonl` stores only redacted argument summaries, timing, status,
+  error codes, byte counts and spill paths. Full raw tool output is kept in the
+  local spill file for recovery. `diagnostics.export` excludes raw spills,
+  SQLite, attachments and credentials; the rotating sidecar log receives only
+  operational messages, not request payloads.
+
+## Tool-result spill safety
+
+- The raw spill file is a local, model-readable artifact under app data. It may
+  contain command output or other tool data and is not automatically included
+  in the diagnostics export.
+- Tool results over 8192 characters are replaced in model context by a preview
+  and spill path. The original remains on disk. `read_file` bounds pages to
+  about 3500 characters so recovering a spill does not create an unbounded
+  result loop.
+- Background job output is capped at 2,000,000 characters with an explicit
+  `capture_truncated`/`output_truncated` flag. Foreground tool timeout promotes
+  to a tracked job; only cancellation, explicit `job_kill`, sidecar shutdown,
+  or the low-level kill API terminates its process tree.
 
 ## Approval semantics
 
@@ -106,10 +129,12 @@ Therefore:
   before this option is used. Built-in shell/Python tools do not offer it.
 - `deny`: the call fails with a permission error and is audited.
 - View-only mode rejects mutating calls before any approval prompt and audits
-  them as `denied:mode`. Full-access mode auto-approves permitted calls and
-  audits them as `allowed:full_access`, while `resolve_capability` still enforces
-  the plugin manifest and scope. Built-in file tools in full access may use
-  absolute paths outside the workspace; workspace-write paths stay contained.
+  them as `denied:mode`. Full-access mode auto-approves plugin calls within
+  declared manifest/scopes and audits them as `allowed:full_access`, while
+  `resolve_capability` still enforces declarations. Built-in shell/Python are
+  high risk and still request a fresh one-time decision (`allowed:once`) even
+  in full access. Built-in file tools there may use absolute paths outside the
+  workspace; workspace-write paths stay contained.
 
 No approval is cached across different plugin versions or different scopes.
 
@@ -117,5 +142,8 @@ No approval is cached across different plugin versions or different scopes.
 
 - Optional Ed25519 publisher signatures and a trusted-key store.
 - OS-level worker sandboxing on Windows.
+- OS-level sandboxing for shell/Python (filesystem/network/ACL confinement and
+  per-call sandbox-permission escalation). Current one-time approvals and the
+  workspace mirror are policy boundaries, not a sandbox.
 - Resource/subject-level permissions beyond workspace and URL origin.
 - Network allowlist enforcement at the process level.

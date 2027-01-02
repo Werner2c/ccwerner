@@ -28,16 +28,21 @@ from ccwerner.core.attachments import (
     attachment_meta,
     build_model_user_content,
     get_attachment_rows,
+    materialize_messages,
+    materialize_workspace_attachment,
 )
 from ccwerner.core.deliverables import (
     changed_deliverable_paths,
     deliverable_metadata,
     snapshot_workspace,
 )
+from ccwerner.core.diagnostics import RunObserver, tool_result_summary
+from ccwerner.core.jobs import JobManager
 from ccwerner.core.questions import Asker, UnavailableAsker
 from ccwerner.core.settings import SettingsManager, compute_token_budget
 from ccwerner.core.skills import SkillRegistry
 from ccwerner.core.storage import Store
+from ccwerner.core.tool_results import MAX_TOOL_RESULT_CHARS, bound_tool_result
 from ccwerner.core.tools import ToolContext, build_core_tools, build_system_prompt
 from ccwerner.core.workspace import resolve_any_path
 from ccwerner.extensions.manager import ExtensionManager
@@ -63,6 +68,97 @@ class _GPULeaseMiddleware(AgentMiddleware):
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         async with self.gpu_coordinator.llm_lease():
             return await handler(request)
+
+
+class _AttachmentMaterializerMiddleware(AgentMiddleware):
+    """Put normalized images in the outgoing provider request, never checkpoint state."""
+
+    def __init__(
+        self,
+        *,
+        data_dir: Path,
+        session_id: str,
+        store: Store,
+        supports_vision: bool,
+    ):
+        super().__init__()
+        self.data_dir = data_dir
+        self.session_id = session_id
+        self.store = store
+        self.supports_vision = supports_vision
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        messages = materialize_messages(
+            list(request.messages),
+            data_dir=self.data_dir,
+            session_id=self.session_id,
+            store=self.store,
+            supports_vision=self.supports_vision,
+        )
+        return await handler(request.override(messages=messages))
+
+
+class _ToolExecutionMiddleware(AgentMiddleware):
+    """Measure, bound and trace every tool result before it reaches the model."""
+
+    def __init__(self, *, observer: RunObserver, data_dir: Path, run_id: str):
+        super().__init__()
+        self.observer = observer
+        self.data_dir = data_dir
+        self.run_id = run_id
+        self.records: dict[str, dict[str, Any]] = {}
+
+    async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+        call = dict(getattr(request, "tool_call", {}) or {})
+        call_id = str(call.get("id") or "tool-call")
+        name = str(call.get("name") or getattr(getattr(request, "tool", None), "name", "tool"))
+        args = call.get("args") or {}
+        self.observer.tool_started(call_id, name, args)
+        try:
+            result = await handler(request)
+        except asyncio.CancelledError as exc:
+            record = self.observer.tool_finished(
+                call_id=call_id,
+                name=name,
+                raw_text="",
+                args=args,
+                exception=exc,
+                cancelled=True,
+            )
+            self.records[call_id] = record
+            raise
+        except Exception as exc:  # noqa: BLE001 - re-raised after diagnostics
+            record = self.observer.tool_finished(
+                call_id=call_id,
+                name=name,
+                raw_text=str(exc),
+                args=args,
+                exception=exc,
+            )
+            self.records[call_id] = record
+            raise
+        if isinstance(result, ToolMessage):
+            raw = (
+                result.content
+                if isinstance(result.content, str)
+                else json.dumps(result.content, ensure_ascii=False, default=str)
+            )
+            bounded, spill = bound_tool_result(
+                raw, data_dir=self.data_dir, run_id=self.run_id, call_id=call_id
+            )
+            record = self.observer.tool_finished(
+                call_id=call_id,
+                name=name,
+                raw_text=raw,
+                args=args,
+                spill_path=spill,
+                processed_chars=len(bounded),
+            )
+            self.records[call_id] = record
+            if bounded != raw:
+                return result.model_copy(update={"content": bounded})
+            return result
+        return result
 
 
 def _gated_summarizer(model: Any, gpu_coordinator: Any) -> Any:
@@ -223,8 +319,12 @@ class AgentRuntime:
         self._checkpointer = checkpointer
         self._model = model
         self.gpu_coordinator = gpu_coordinator
+        self.jobs = JobManager()
         self._active_sessions: set[str] = set()
         self._session_policies: dict[str, PermissionPolicy] = {}
+
+    async def shutdown(self) -> None:
+        await self.jobs.shutdown()
 
     def set_approver(self, approver: Approver) -> None:
         self.policy.approver = approver
@@ -359,6 +459,8 @@ class AgentRuntime:
         plugin_session: PluginToolSession | None = None
         workspace: Path | None = None
         workspace_before: dict[str, Any] | None = None
+        observer = RunObserver(self.data_dir, run_id, session_id)
+        tool_middleware: _ToolExecutionMiddleware | None = None
         try:
             meta = self.store.get_session_meta(session_id)
             if meta is None:
@@ -373,6 +475,8 @@ class AgentRuntime:
             policy = self._policy_for(session_id, workspace, mode)
             attachment_rows = get_attachment_rows(self.store, session_id, attachment_ids or [])
             attachment_metas = [attachment_meta(row) for row in attachment_rows]
+            for row in attachment_rows:
+                materialize_workspace_attachment(workspace, self.data_dir, row)
             stored_text = user_text.strip()
             if not stored_text and attachment_rows:
                 stored_text = "已发送附件：" + ", ".join(
@@ -384,6 +488,10 @@ class AgentRuntime:
                 stored_text,
                 attachments=attachment_metas,
                 run_id=run_id,
+            )
+            observer.run_started(
+                permission_mode=mode,
+                attachment_ids=[str(row["id"]) for row in attachment_rows],
             )
             await emit("run.started", {"run_id": run_id, "session_id": session_id})
             max_output_tokens, max_context_tokens = self.settings.resolve_model_limits(
@@ -411,6 +519,7 @@ class AgentRuntime:
                 attachment_rows,
                 user_text,
                 supports_vision=supports_vision,
+                workspace=workspace,
             )
             skills = SkillRegistry(self.manager)
             records = self.manager.list_enabled()
@@ -440,6 +549,10 @@ class AgentRuntime:
                 ),
                 permission_mode=mode,
                 allow_outside_workspace=mode == PermissionMode.full_access.value,
+                store=self.store,
+                data_dir=self.data_dir,
+                jobs=self.jobs,
+                supports_vision=supports_vision,
             )
             tools = build_core_tools(ctx)
             plugin_records = [r for r in records if r.manifest.tools]
@@ -457,7 +570,10 @@ class AgentRuntime:
                 "configurable": {"thread_id": session_id},
                 "recursion_limit": AGENT_RECURSION_LIMIT,
             }
-            middleware: list[Any] = []
+            tool_middleware = _ToolExecutionMiddleware(
+                observer=observer, data_dir=self.data_dir, run_id=run_id
+            )
+            middleware: list[Any] = [tool_middleware]
             if self.gpu_coordinator is not None:
                 middleware.append(_GPULeaseMiddleware(self.gpu_coordinator))
             summary_kwargs: dict[str, Any] = {}
@@ -474,6 +590,68 @@ class AgentRuntime:
                     **summary_kwargs,
                 )
             )
+            middleware.append(
+                _AttachmentMaterializerMiddleware(
+                    data_dir=self.data_dir,
+                    session_id=session_id,
+                    store=self.store,
+                    supports_vision=supports_vision,
+                )
+            )
+            pending_tool_calls: list[dict[str, Any]] = []
+            started_ids: dict[str, str] = {}
+            started_times: dict[str, float] = {}
+
+            def claim_tool_call(name: str, fallback: str) -> str:
+                for index, call in enumerate(pending_tool_calls):
+                    if str(call.get("name") or "") == name:
+                        return str(pending_tool_calls.pop(index).get("id") or fallback)
+                return fallback
+
+            def event_finished_payload(
+                event: dict[str, Any],
+                *,
+                text: str,
+                fallback_id: str,
+                forced_error: bool = False,
+                error_code: str | None = None,
+            ) -> dict[str, Any]:
+                call_id = fallback_id
+                output = event.get("data", {}).get("output")
+                output_id = getattr(output, "tool_call_id", None)
+                if isinstance(output_id, str) and output_id:
+                    call_id = output_id
+                if not forced_error and len(text) > MAX_TOOL_RESULT_CHARS:
+                    text, _spill = bound_tool_result(
+                        text,
+                        data_dir=self.data_dir,
+                        run_id=run_id,
+                        call_id=call_id,
+                    )
+                record = tool_middleware.records.get(call_id, {}) if tool_middleware else {}
+                summary = tool_result_summary(text)
+                duration_ms = record.get("duration_ms")
+                if duration_ms is None:
+                    started_at = started_times.get(str(event.get("run_id") or ""))
+                    if started_at is not None:
+                        import time
+
+                        duration_ms = max(0, round((time.monotonic() - started_at) * 1000))
+                return {
+                    "run_id": run_id,
+                    "session_id": session_id,
+                    "tool_call_id": call_id,
+                    "name": event.get("name"),
+                    "output": text[:8000],
+                    "is_error": bool(forced_error or summary["is_error"]),
+                    "duration_ms": duration_ms,
+                    "error_code": error_code or summary.get("error_code"),
+                    "job_id": summary.get("job_id"),
+                    "status": "error"
+                    if (forced_error or summary["is_error"])
+                    else "done",
+                }
+
             async with self._checkpointer_context() as checkpointer:
                 agent = create_agent(
                     model,
@@ -493,7 +671,12 @@ class AgentRuntime:
                         version="v2",
                     ):
                         event_type = event.get("event")
-                        if event_type == "on_chat_model_stream":
+                        if event_type == "on_chat_model_end":
+                            output = event.get("data", {}).get("output")
+                            for call in getattr(output, "tool_calls", None) or []:
+                                if isinstance(call, dict) and call.get("id"):
+                                    pending_tool_calls.append(call)
+                        elif event_type == "on_chat_model_stream":
                             chunk = event.get("data", {}).get("chunk")
                             reasoning_delta = _reasoning_text(chunk)
                             if reasoning_delta:
@@ -519,52 +702,52 @@ class AgentRuntime:
                                 )
                         elif event_type == "on_tool_start":
                             tool_calls += 1
+                            name = str(event.get("name") or "tool")
+                            langchain_run_id = str(event.get("run_id") or "")
+                            call_id = claim_tool_call(name, f"{langchain_run_id}:{name}")
+                            started_ids[langchain_run_id] = call_id
+                            started_times[langchain_run_id] = asyncio.get_running_loop().time()
                             await emit(
                                 "tool.started",
                                 {
                                     "run_id": run_id,
                                     "session_id": session_id,
-                                    "tool_call_id": event.get("run_id"),
+                                    "tool_call_id": call_id,
                                     "name": event.get("name"),
                                     "input": _jsonable(event.get("data", {}).get("input")),
                                 },
                             )
                         elif event_type == "on_tool_end":
                             output = event.get("data", {}).get("output")
-                            output_name = event.get("name")
                             content: Any = getattr(output, "content", output)
                             text = content if isinstance(content, str) else json.dumps(
                                 content, ensure_ascii=False, default=str
                             )
-                            is_error = False
-                            try:
-                                parsed = json.loads(text)
-                                is_error = isinstance(parsed, dict) and bool(parsed.get("error"))
-                            except (TypeError, json.JSONDecodeError):
-                                is_error = False
+                            langchain_run_id = str(event.get("run_id") or "")
+                            fallback_id = started_ids.get(
+                                langchain_run_id, str(event.get("run_id") or "")
+                            )
                             await emit(
                                 "tool.finished",
-                                {
-                                    "run_id": run_id,
-                                    "session_id": session_id,
-                                    "tool_call_id": event.get("run_id"),
-                                    "name": output_name,
-                                    "output": text[:8000],
-                                    "is_error": is_error,
-                                },
+                                event_finished_payload(
+                                    event, text=text, fallback_id=fallback_id
+                                ),
                             )
                         elif event_type == "on_tool_error":
                             error_value = event.get("data", {}).get("error")
+                            langchain_run_id = str(event.get("run_id") or "")
+                            fallback_id = started_ids.get(
+                                langchain_run_id, str(event.get("run_id") or "")
+                            )
                             await emit(
                                 "tool.finished",
-                                {
-                                    "run_id": run_id,
-                                    "session_id": session_id,
-                                    "tool_call_id": event.get("run_id"),
-                                    "name": event.get("name"),
-                                    "output": str(error_value),
-                                    "is_error": True,
-                                },
+                                event_finished_payload(
+                                    event,
+                                    text=str(error_value),
+                                    fallback_id=fallback_id,
+                                    forced_error=True,
+                                    error_code="TOOL_EXCEPTION",
+                                ),
                             )
                     if not assistant_text or not reasoning_text:
                         state = await agent.aget_state(config)
@@ -663,6 +846,10 @@ class AgentRuntime:
                     run_id=run_id,
                 )
             self.store.finish_run(run_id, status, error=error, tool_calls=tool_calls)
+            try:
+                observer.run_finished(status=status, tool_calls=tool_calls, error=error)
+            except OSError:
+                log.warning("Could not write run diagnostics", exc_info=True)
             if status == "completed":
                 await emit(
                     "run.finished",

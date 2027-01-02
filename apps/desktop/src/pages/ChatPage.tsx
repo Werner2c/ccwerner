@@ -44,7 +44,7 @@ import type {
   SessionSummary,
   ToolCallView,
 } from "../lib/types";
-import { prettyJson } from "../lib/format";
+import { formatDuration, prettyJson } from "../lib/format";
 import { isTauriRuntime } from "../lib/bridge";
 import { BrandMark, MarkdownContent, Spinner } from "../components/ui";
 
@@ -129,7 +129,7 @@ const PERMISSION_OPTIONS: {
     value: "full_access",
     label: "完全权限",
     description:
-      "内置工具不再逐次确认，可访问工作区外路径和运行命令；插件声明范围不会被扩大。",
+      "内置文件工具可访问工作区外路径；这不是系统沙箱，Shell/Python 仍逐次确认，插件声明范围不会扩大。",
     icon: Unlock,
   },
 ];
@@ -277,6 +277,10 @@ function ToolCallCard({ call }: { call: ToolCallView }) {
           <span>
             {call.status === "running" ? "调用中" : call.status === "done" ? "已完成" : "失败"}
           </span>
+          {call.duration_ms != null && (
+            <span className="tool-card-duration">{formatDuration(call.duration_ms)}</span>
+          )}
+          {call.error_code && <code className="tool-card-error-code">{call.error_code}</code>}
         </span>
         <ChevronDown size={15} className="tool-card-chevron" aria-hidden="true" />
       </summary>
@@ -961,7 +965,7 @@ export function ChatPage({
           <div className="full-access-warning" role="status">
             <ShieldAlert size={15} aria-hidden="true" />
             <span>
-              完全权限：内置工具不再逐次确认，Shell/Python 可访问工作区外，且不是操作系统沙箱；插件声明范围不会被扩大。
+              完全权限：内置文件工具可访问工作区外，但这不是操作系统沙箱；Shell/Python 每次仍需逐次确认，插件声明范围不会被扩大。
             </span>
           </div>
         )}

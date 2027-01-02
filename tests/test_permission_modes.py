@@ -59,6 +59,7 @@ async def test_view_only_and_full_access_plugin_policy(
         await full_access.authorize_capability(
             record, "s1", "fs.write", {"path": "a.md", "content": "x"}
         )
+        before = len(auto.requests)
         await full_access.authorize_builtin(
             session_id="s1",
             permission="shell.exec",
@@ -67,11 +68,18 @@ async def test_view_only_and_full_access_plugin_policy(
             reason="test",
             summary="echo hi",
         )
-        assert auto.requests == []
+        assert len(auto.requests) == before + 1
+        assert auto.requests[-1].permission == "shell.exec"
         audit = store.list_audit()
         assert any(row["decision"] == "allowed:full_access" for row in audit)
         assert any(
-            row["decision"] == "allowed:full_access" and row["run_id"] == "run-mode"
+            row["decision"] == "allowed:once"
+            and row["run_id"] == "run-mode"
+            and row["permission"] == "shell.exec"
+            for row in audit
+        )
+        assert not any(
+            row["decision"] == "allowed:full_access" and row["permission"] == "shell.exec"
             for row in audit
         )
 

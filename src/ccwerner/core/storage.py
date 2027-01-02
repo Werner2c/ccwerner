@@ -97,7 +97,12 @@ CREATE TABLE IF NOT EXISTS attachments (
     kind TEXT NOT NULL,
     text_content TEXT NOT NULL DEFAULT '',
     stored_path TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    sha256 TEXT NOT NULL DEFAULT '',
+    original_size INTEGER NOT NULL DEFAULT 0,
+    original_mime TEXT NOT NULL DEFAULT '',
+    width INTEGER,
+    height INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_session ON attachments(session_id);
 
@@ -246,6 +251,13 @@ class Store:
             "providers": [
                 ("max_output_tokens", "INTEGER NOT NULL DEFAULT 8192"),
                 ("max_context_tokens", "INTEGER NOT NULL DEFAULT 128000"),
+            ],
+            "attachments": [
+                ("sha256", "TEXT NOT NULL DEFAULT ''"),
+                ("original_size", "INTEGER NOT NULL DEFAULT 0"),
+                ("original_mime", "TEXT NOT NULL DEFAULT ''"),
+                ("width", "INTEGER"),
+                ("height", "INTEGER"),
             ],
         }
         for table, definitions in additions.items():
@@ -503,12 +515,50 @@ class Store:
         if session is None:
             return False
         with self.connect() as conn:
+            attachment_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM attachments WHERE session_id=?", (session_id,)
+                ).fetchall()
+            ]
+            run_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM runs WHERE session_id=?", (session_id,)
+                ).fetchall()
+            ]
+        with self.connect() as conn:
             conn.execute("DELETE FROM audit WHERE session_id=?", (session_id,))
             conn.execute("DELETE FROM runs WHERE session_id=?", (session_id,))
             conn.execute("DELETE FROM attachments WHERE session_id=?", (session_id,))
             cur = conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
         attachments_dir = self.data_dir / "attachments" / session_id
         shutil.rmtree(attachments_dir, ignore_errors=True)
+        workspace = str(session.get("workspace") or "")
+        if workspace:
+            mirror_root = Path(workspace) / ".ccwerner" / "attachments"
+            for attachment_id in attachment_ids:
+                try:
+                    candidate = (mirror_root / attachment_id).resolve()
+                    if candidate.is_relative_to(mirror_root.resolve()):
+                        shutil.rmtree(candidate, ignore_errors=True)
+                except OSError:
+                    continue
+        # Content-addressed objects may be shared by multiple sessions. Only
+        # this session's rows were deleted above; GC removes now-unreferenced bytes.
+        try:
+            from ccwerner.core.attachments import gc_attachment_objects
+
+            gc_attachment_objects(self)
+        except Exception:  # noqa: BLE001 - session deletion must not fail on GC
+            pass
+        try:
+            from ccwerner.core.diagnostics import delete_run_artifacts
+
+            for run_id in run_ids:
+                delete_run_artifacts(self.data_dir, run_id)
+        except Exception:  # noqa: BLE001
+            pass
         checkpoints = self.data_dir / "checkpoints.sqlite"
         if checkpoints.exists():
             try:

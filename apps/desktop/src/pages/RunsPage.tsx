@@ -1,19 +1,28 @@
 import {
   CheckCircle2,
   ChevronRight,
+  Download,
   History,
   LoaderCircle,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Wrench,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Bridge } from "../lib/bridge";
-import type { AuditRow, RunRecord, SessionSummary } from "../lib/types";
-import { formatDate, formatDateGroup, formatTime, permissionLabel, shortHash } from "../lib/format";
+import type { AuditRow, RunRecord, RunToolTrace, SessionSummary } from "../lib/types";
+import {
+  formatDate,
+  formatDateGroup,
+  formatDuration,
+  formatTime,
+  permissionLabel,
+  shortHash,
+} from "../lib/format";
 import { Sheet } from "../components/Sheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { Button, EmptyState, StatusPill } from "../components/ui";
@@ -99,6 +108,36 @@ function AuditRowView({ audit }: { audit: AuditRow }) {
   );
 }
 
+function ToolTraceRow({ tool }: { tool: RunToolTrace }) {
+  const ok = tool.status === "ok";
+  return (
+    <div className="audit-row tool-trace-row">
+      <div className={`audit-icon ${ok ? "allowed" : "denied"}`}>
+        <Wrench size={16} />
+      </div>
+      <div className="audit-main">
+        <div className="audit-head">
+          <strong>{tool.name}</strong>
+          <code>{tool.model_tool_call_id}</code>
+          {tool.truncated && <span className="audit-extension">原文已溢写</span>}
+        </div>
+        {tool.args_summary && <p className="audit-summary">{tool.args_summary}</p>}
+        <div className="audit-meta">
+          <span>{formatDuration(tool.duration_ms ?? undefined) || "耗时未知"}</span>
+          <span>
+            {tool.exit_code != null ? `退出码 ${tool.exit_code}` : tool.error_code || "无退出码"}
+          </span>
+          <span>{tool.output_bytes ?? 0} 字节原始结果</span>
+          {tool.truncated && tool.returned_chars != null && (
+            <span>模型收到 {tool.returned_chars} 字符</span>
+          )}
+        </div>
+      </div>
+      <StatusPill tone={ok ? "success" : "danger"}>{ok ? "成功" : "失败"}</StatusPill>
+    </div>
+  );
+}
+
 function RunDetailSheet({
   bridge,
   run,
@@ -168,6 +207,27 @@ function RunDetailSheet({
           )}
           <section className="sheet-section">
             <div className="sheet-section-heading">
+              <h3>工具调用</h3>
+              <span>{run.tools?.length ?? 0} 条</span>
+            </div>
+            {!run.tools || run.tools.length === 0 ? (
+              <div className="permission-empty">
+                <Wrench size={17} />
+                这次运行没有记录到工具调用。
+              </div>
+            ) : (
+              <div className="audit-list">
+                {run.tools.map((tool, index) => (
+                  <ToolTraceRow key={`${tool.model_tool_call_id}-${index}`} tool={tool} />
+                ))}
+              </div>
+            )}
+            <p className="detail-hint">
+              仅记录调用身份、耗时、状态、错误码和结果大小；完整 spill 原文与图片字节不会写入诊断包。
+            </p>
+          </section>
+          <section className="sheet-section">
+            <div className="sheet-section-heading">
               <h3>权限与能力决定</h3>
               <span>{run.audit?.length ?? 0} 条</span>
             </div>
@@ -201,6 +261,7 @@ export function RunsPage({ bridge, runs, sessions, onRefresh }: RunsPageProps) {
   const [runToDelete, setRunToDelete] = useState<RunRecord | null>(null);
   const [clearConfirm, setClearConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const groups = useMemo(() => {
     const map = new Map<string, RunRecord[]>();
@@ -278,6 +339,24 @@ export function RunsPage({ bridge, runs, sessions, onRefresh }: RunsPageProps) {
     }
   };
 
+  const exportDiagnostics = async () => {
+    setExporting(true);
+    try {
+      const result = await bridge.request<{ path: string; file_count: number; bytes: number }>(
+        "diagnostics.export",
+      );
+      toast.success("诊断包已导出", {
+        description: `${result.file_count} 个文件 · ${result.path}`,
+      });
+    } catch (error) {
+      toast.error("导出诊断包失败", {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const sessionTitle = (sessionId: string) =>
     sessions.find((session) => session.id === sessionId)?.title ?? "未知会话";
 
@@ -290,6 +369,15 @@ export function RunsPage({ bridge, runs, sessions, onRefresh }: RunsPageProps) {
             <p>工具调用、权限决定与错误都会留下可回看的记录。</p>
           </div>
           <div className="page-header-actions">
+            <Button
+              variant="ghost"
+              pill
+              icon={<Download size={15} />}
+              loading={exporting}
+              onClick={() => void exportDiagnostics()}
+            >
+              导出诊断包
+            </Button>
             <Button
               variant="ghost"
               pill

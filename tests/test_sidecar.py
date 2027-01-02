@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -73,8 +74,14 @@ async def test_sidecar_rpc_roundtrip(
     client = RPCClient(process)
     try:
         hello = await client.request("system.hello")
-        assert hello["version"] == "0.1.0"
+        assert hello["version"] == "0.2.0"
         assert Path(hello["workspace"]) == workspace.resolve()
+        exported = await client.request("diagnostics.export")
+        assert Path(exported["path"]).is_file()
+        with zipfile.ZipFile(exported["path"]) as archive:
+            assert "manifest.json" in archive.namelist()
+            assert "logs/sidecar.log" in " ".join(archive.namelist())
+            assert "app.sqlite" not in " ".join(archive.namelist())
 
         langchain = await client.request(
             "settings.set",

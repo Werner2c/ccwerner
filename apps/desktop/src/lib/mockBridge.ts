@@ -611,7 +611,7 @@ export class MockBridge implements Bridge {
     switch (method) {
       case "system.hello": {
         const hello: HelloInfo = {
-          version: "0.1.0",
+          version: "0.2.0",
           workspace: this.settings.default_workspace ?? "C:\\Users\\demo\\Documents\\CCWerner",
           data_dir: "C:\\Users\\demo\\AppData\\Roaming\\com.ccwerner.app",
           settings: this.settings,
@@ -925,6 +925,13 @@ export class MockBridge implements Bridge {
         const count = this.runs.length;
         this.runs = [];
         return { runs_deleted: count, audit_deleted: count };
+      }
+      case "diagnostics.export": {
+        return {
+          path: "C:\\Users\\demo\\AppData\\Roaming\\com.ccwerner.app\\data\\diagnostics\\exports\\ccwerner-diagnostics-demo.zip",
+          bytes: 18432,
+          file_count: 3,
+        };
       }
       case "attachments.add": {
         const sessionId = String(params.session_id ?? "");

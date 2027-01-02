@@ -1,80 +1,47 @@
 from __future__ import annotations
 
-import asyncio
-import os
-import sys
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from ccwerner.core.process_tree import ProcessTree
+from ccwerner.core.jobs import JobManager
 
 MAX_SHELL_OUTPUT = 20_000
 MAX_HTTP_BYTES = 2_000_000
 
 
-async def _communicate_after_stop(
-    process: asyncio.subprocess.Process,
-    timeout: float = 2.0,
-) -> tuple[bytes, bytes]:
-    """Collect output after termination without letting inherited pipes hang us."""
-    try:
-        return await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except (TimeoutError, asyncio.TimeoutError):
-        transport = getattr(process, "_transport", None)
-        if transport is not None:
-            try:
-                transport.close()
-            except Exception:  # noqa: BLE001 - last-resort pipe cleanup
-                pass
-        return b"", b""
-    except (ProcessLookupError, ValueError):
-        return b"", b""
-
-
 async def run_shell_command(
-    workspace: Path, command: str, timeout_s: int | float = 60
+    workspace: Path,
+    command: str,
+    timeout_s: int | float = 60,
+    *,
+    workdir: Path | None = None,
+    promote_on_timeout: bool = False,
 ) -> dict[str, Any]:
+    """Run one command; direct callers default to terminating on timeout.
+
+    Agent tools pass ``promote_on_timeout=True`` through their persistent
+    JobManager. This low-level API keeps deterministic cleanup semantics for
+    callers that explicitly wait for one bounded command.
+    """
     try:
         timeout = max(1.0, min(float(timeout_s), 300.0))
     except (TypeError, ValueError):
         timeout = 60.0
-    subprocess_kwargs: dict[str, Any] = {
-        "cwd": str(workspace),
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.PIPE,
-    }
-    if os.name == "nt":
-        subprocess_kwargs["creationflags"] = getattr(
-            asyncio.subprocess, "CREATE_NO_WINDOW", 0
-        )
-    else:
-        subprocess_kwargs["start_new_session"] = True
-    process = await asyncio.create_subprocess_shell(
-        command,
-        **subprocess_kwargs,
-    )
-    tree = ProcessTree(process)
-    timed_out = False
+    manager = JobManager()
     try:
-        stdout_b, stderr_b = await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except (TimeoutError, asyncio.TimeoutError):
-        timed_out = True
-        await tree.terminate()
-        stdout_b, stderr_b = await _communicate_after_stop(process)
-    except asyncio.CancelledError:
-        await tree.terminate()
-        await _communicate_after_stop(process)
-        raise
+        job = await manager.start_shell(
+            Path(workdir or workspace), command, timeout_ms=round(timeout * 1000)
+        )
+        result = await manager.wait_foreground(
+            job, timeout_ms=round(timeout * 1000), promote=promote_on_timeout
+        )
     finally:
-        tree.close()
-    return {
-        "exit_code": process.returncode if process.returncode is not None else -1,
-        "stdout": stdout_b.decode("utf-8", errors="replace")[:MAX_SHELL_OUTPUT],
-        "stderr": stderr_b.decode("utf-8", errors="replace")[:MAX_SHELL_OUTPUT],
-        "timed_out": timed_out,
-    }
+        await manager.shutdown()
+    result["stdout"] = str(result.get("stdout") or "")[:MAX_SHELL_OUTPUT]
+    result["stderr"] = str(result.get("stderr") or "")[:MAX_SHELL_OUTPUT]
+    return result
 
 
 async def http_request(
@@ -149,56 +116,27 @@ async def http_request(
 
 
 async def run_python_code(
-    workspace: Path, code: str, timeout_s: int | float = 30
+    workspace: Path,
+    code: str,
+    timeout_s: int | float = 30,
+    *,
+    workdir: Path | None = None,
+    promote_on_timeout: bool = False,
 ) -> dict[str, Any]:
     try:
         timeout = max(1.0, min(float(timeout_s), 300.0))
     except (TypeError, ValueError):
         timeout = 30.0
-    env = os.environ.copy()
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-    subprocess_kwargs = {
-        "cwd": str(workspace),
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.PIPE,
-        "env": env,
-    }
-    if os.name == "nt":
-        subprocess_kwargs["creationflags"] = getattr(
-            asyncio.subprocess, "CREATE_NO_WINDOW", 0
-        )
-    else:
-        subprocess_kwargs["start_new_session"] = True
-    # In a PyInstaller build sys.executable is the sidecar bootloader. Use its
-    # internal --python-exec entry so packaged builds run real Python code
-    # instead of being parsed as sidecar CLI flags.
-    interpreter_args = (
-        ["--python-exec", code] if getattr(sys, "frozen", False) else ["-c", code]
-    )
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        *interpreter_args,
-        **subprocess_kwargs,
-    )
-    tree = ProcessTree(process)
-    timed_out = False
+    manager = JobManager()
     try:
-        stdout_b, stderr_b = await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except (TimeoutError, asyncio.TimeoutError):
-        timed_out = True
-        await tree.terminate()
-        stdout_b, stderr_b = await _communicate_after_stop(process)
-    except asyncio.CancelledError:
-        await tree.terminate()
-        await _communicate_after_stop(process)
-        raise
+        job = await manager.start_python(
+            Path(workdir or workspace), code, timeout_ms=round(timeout * 1000)
+        )
+        result = await manager.wait_foreground(
+            job, timeout_ms=round(timeout * 1000), promote=promote_on_timeout
+        )
     finally:
-        tree.close()
-    return {
-        "exit_code": process.returncode if process.returncode is not None else -1,
-        "stdout": stdout_b.decode("utf-8", errors="replace")[:MAX_SHELL_OUTPUT],
-        "stderr": stderr_b.decode("utf-8", errors="replace")[:MAX_SHELL_OUTPUT],
-        "timed_out": timed_out,
-    }
+        await manager.shutdown()
+    result["stdout"] = str(result.get("stdout") or "")[:MAX_SHELL_OUTPUT]
+    result["stderr"] = str(result.get("stderr") or "")[:MAX_SHELL_OUTPUT]
+    return result

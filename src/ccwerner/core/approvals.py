@@ -213,16 +213,10 @@ class PermissionPolicy:
                 session_id, permission, scope, "denied:mode", summary, mode=self.permission_mode
             )
             raise CapabilityDenied(f"Permission mode 仅可查看 blocks {permission}")
-        if self.permission_mode == PermissionMode.full_access.value:
-            self._audit_builtin(
-                session_id,
-                permission,
-                scope,
-                "allowed:full_access",
-                summary,
-                mode=self.permission_mode,
-            )
-            return
+        # Full access widens the built-in file-tool path boundary only. High-risk
+        # shell/Python still require a fresh one-time human decision, including
+        # recursive searches that would otherwise be auto-approved for the whole
+        # session. This intentionally differs from plugin capability handling.
         key = (session_id, permission, scope)
         if risk != "high" and key in self._builtin_session_grants:
             self._audit_builtin(session_id, permission, scope, "allowed:session_grant", summary)

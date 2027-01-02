@@ -9,6 +9,7 @@ from typing import Any
 IGNORED_DIRECTORY_NAMES = frozenset(
     {
         ".git",
+        ".ccwerner",
         ".hg",
         ".svn",
         "node_modules",

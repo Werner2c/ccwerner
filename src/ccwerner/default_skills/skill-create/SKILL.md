@@ -72,8 +72,8 @@ Write the body as direct instructions:
 - Use imperative language.
 - Put the main workflow before edge cases.
 - State important safety boundaries close to the affected action.
-- Use the CCWerner tool names actually available in the current runtime when a workflow depends on tools, such as `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_shell`, and `python_execute`.
-- Remember that `run_shell` and `python_execute` require approval in normal permission modes, but their child processes are not confined to the workspace: they can still read or modify paths outside it. Path restrictions apply to the built-in file tools. Full access auto-approves these calls.
+- Use the CCWerner tool names actually available in the current runtime when a workflow depends on tools, such as `read_file`, `write_file`, `edit_file`, `list_directory`, `glob_files`, `grep_files`, `run_shell`, and `python_execute`. Use `glob_files` for filenames, `grep_files` for text content, and `python_execute` for all Python code; never call `python`/`py` through `run_shell`.
+- Remember that `run_shell` and `python_execute` require one-time approval on every call, even in full access, and their child processes are not confined to the workspace. Path restrictions apply to the built-in file tools. Foreground timeouts promote to background jobs; read them with `job_output` and stop them with `job_kill` instead of resubmitting the same command.
 - Prefer relative paths inside the skill so it works after installation.
 - Keep examples short and representative.
 
